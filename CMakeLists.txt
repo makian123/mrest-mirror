@@ -25,10 +25,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(asio)
 
-option(USE_EXAMPLE "Compile example subproject" ON)
+option(MREST_BUILD_EXAMPLE "Compile example subproject" ON)
 
 add_subdirectory(src)
 
-if(USE_EXAMPLE)
+if(MREST_BUILD_EXAMPLE)
     add_subdirectory(example)
 endif()

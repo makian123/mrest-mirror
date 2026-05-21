@@ -104,17 +104,10 @@ void Server::Send(int connectionId, const HttpResponse &response) {
 	Send(connectionId, stringified.c_str(), stringified.size());
 }
 void Server::Disconnect(int connectionId) {
-	auto it =
-		std::find_if(connections.begin(), connections.end(),
+	std::erase_if(connections.begin(), connections.end(),
 					 [connectionId](const std::pair<int, std::shared_ptr<TcpConnection>> &conn) {
 						 return conn.first == connectionId;
 					 });
-
-	if (it == connections.end()) {
-		return;
-	}
-
-	connections.erase(it);
 }
 
 std::optional<HttpSession *> Server::GetSessionByUUID(std::string_view sessionId) {
@@ -206,8 +199,9 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 			response.body = value;
 
 			if (appendSessionCookie) {
-				response.header.cookies.AddCookie(Cookie{std::string{config.sessionCookieName},
-														 std::string{request.session->GetId()}});
+				Cookie sessionCookie{std::string{config.sessionCookieName},std::string{request.session->GetId()}};
+				sessionCookie.path = "/";
+				response.header.cookies.AddCookie(sessionCookie);
 			}
 			cors.AppendToResponse(response);
 
@@ -223,12 +217,13 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 	auto response = HttpResponse::BadRequest(exceptionMsg);
 	response.body.type = HttpResponse::BodyInfo::Type::PlainText;
 	if (appendSessionCookie) {
-		response.header.cookies.AddCookie(
-			Cookie{std::string{config.sessionCookieName}, std::string{request.session->GetId()}});
+		Cookie sessionCookie{std::string{config.sessionCookieName}, std::string{request.session->GetId()}};
+		sessionCookie.path = "/";
+
+		response.header.cookies.AddCookie(sessionCookie);
 	}
 
 	Send(connectionId, response);
-	Disconnect(connectionId);
 	co_return;
 }
 }  // namespace mrest
