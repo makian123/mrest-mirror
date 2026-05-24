@@ -104,10 +104,10 @@ void Server::Send(int connectionId, const HttpResponse &response) {
 	Send(connectionId, stringified.c_str(), stringified.size());
 }
 void Server::Disconnect(int connectionId) {
-	std::erase_if(connections.begin(), connections.end(),
-					 [connectionId](const std::pair<int, std::shared_ptr<TcpConnection>> &conn) {
-						 return conn.first == connectionId;
-					 });
+	std::erase_if(connections,
+				  [connectionId](const std::pair<int, std::shared_ptr<TcpConnection>> &conn) {
+					  return conn.first == connectionId;
+				  });
 }
 
 std::optional<HttpSession *> Server::GetSessionByUUID(std::string_view sessionId) {
@@ -138,7 +138,7 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 		co_return;
 	}
 	conn.SetAppending(false);
-	
+
 	HttpRequest request{*connSession, header,
 						requestView.subspan(std::distance(requestView.begin(), bodyStart))};
 
@@ -199,9 +199,10 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 			response.body = value;
 
 			if (appendSessionCookie) {
-				Cookie sessionCookie{std::string{config.sessionCookieName},std::string{request.session->GetId()}};
+				Cookie sessionCookie{std::string{config.sessionCookieName},
+									 std::string{request.session->GetId()}};
 				sessionCookie.path = "/";
-				response.header.cookies.AddCookie(sessionCookie);
+				response.header.cookies.AddCookie(std::move(sessionCookie));
 			}
 			cors.AppendToResponse(response);
 
@@ -217,10 +218,11 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 	auto response = HttpResponse::BadRequest(exceptionMsg);
 	response.body.type = HttpResponse::BodyInfo::Type::PlainText;
 	if (appendSessionCookie) {
-		Cookie sessionCookie{std::string{config.sessionCookieName}, std::string{request.session->GetId()}};
+		Cookie sessionCookie{std::string{config.sessionCookieName},
+							 std::string{request.session->GetId()}};
 		sessionCookie.path = "/";
 
-		response.header.cookies.AddCookie(sessionCookie);
+		response.header.cookies.AddCookie(std::move(sessionCookie));
 	}
 
 	Send(connectionId, response);

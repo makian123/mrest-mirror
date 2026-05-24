@@ -39,6 +39,9 @@ class CookieContainer {
     void AddCookie(Cookie &&cookie) {
         cookies.emplace_back(std::forward<Cookie&&>(cookie));
     }
+	void AddCookie(const Cookie &cookie) {
+        cookies.push_back(cookie);
+    }
     void RemoveCookie(std::string_view key){
         cookies.erase(std::remove_if(cookies.begin(), cookies.end(), [key](const Cookie &cookie){ return cookie.key == key; }));
     }
