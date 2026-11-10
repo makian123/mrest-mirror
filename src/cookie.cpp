@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <string_view>
 
 #include "util/reflection.hpp"
 
@@ -22,17 +23,32 @@ void TrimString(std::string &str){
 	}
 }
 std::optional<std::pair<std::string, std::string>> ExtractCookieKvP(std::string_view str) {
+	if(str.empty()) return std::nullopt;
 	std::pair<std::string, std::string> keyValue;
 
 	auto keyIt = str.find('=');
-	if (keyIt == std::string_view::npos) return std::nullopt;
+	if (keyIt == std::string_view::npos) {
+        // Single-value cookie without semicolon separator
+		std::string tmp{str};
+        TrimString(tmp);
+        return std::make_pair(tmp, "");
+    }
 	keyValue.first = std::string{str.subview(0, keyIt)};
 
 	auto valIt = str.find(';');
+	if (valIt == std::string_view::npos) {
+        // Handle single-value cookies without semicolon separator
+        TrimString(keyValue.first);
+        return keyValue;
+    }
 	keyValue.second = std::string{str.subview(keyIt + 1, valIt)};
 
 	TrimString(keyValue.first);
 	TrimString(keyValue.second);
+
+	if(keyValue.first.empty() || keyValue.second.empty()){
+		return std::nullopt;
+	}
 
 	return keyValue;
 }
