@@ -297,6 +297,16 @@ HttpRequest HttpRequest::BadRequest(std::string_view msg) {
 
 	return ret;
 }
+HttpRequest HttpRequest::NotFound(std::string_view msg) {
+	HttpRequest ret;
+	ret.header.statusCode = "404 NOT FOUND";
+	ret.header.headers["Connection"] = "close";
+	if (!msg.empty()) {
+		ret.body = {BodyType::PlainText, std::string{msg}};
+	}
+
+	return ret;
+}
 
 HttpRequest HttpRequest::Ok(std::string_view msg) {
 	HttpRequest ret;
