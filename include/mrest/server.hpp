@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 #include "asio/awaitable.hpp"
 #include "asio/io_context.hpp"
 #include "asio/ip/tcp.hpp"
+#include "asio/ssl/context.hpp"
 #include "controller_manager.hpp"
 #include "cors.hpp"
 #include "observer.hpp"
@@ -73,6 +75,7 @@ class Server : public Observer {
 	FilterChain filter;
 	Preprocessors preprocessors;
 	asio::ip::tcp::acceptor acceptor;
+	std::optional<asio::ssl::context> sslCtx;
 
 	std::unordered_map<int, std::shared_ptr<TcpConnection>> connections;
 	std::unordered_map<int, HttpSession> sessions;

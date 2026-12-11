@@ -16,6 +16,7 @@
 #include "asio/awaitable.hpp"
 #include "asio/ip/address_v4.hpp"
 #include "asio/ip/tcp.hpp"
+#include "asio/use_awaitable.hpp"
 #include "controller_manager.hpp"
 #include "exceptions/bad_request.hpp"
 #include "exceptions/not_found.hpp"
@@ -40,7 +41,16 @@ Server::Server(asio::io_context &io_context, std::string_view configVal)
 		throw std::exception();
 	}
 
-	config = wrapper.server;
+	config = std::move(wrapper.server);
+
+	if (!config.certPath.empty() && !config.keyPath.empty()) {
+		sslCtx = std::move(asio::ssl::context(asio::ssl::context::tls_server));
+		sslCtx->use_certificate_chain_file(config.certPath);
+		sslCtx->use_private_key_file(config.keyPath, asio::ssl::context::pem);
+	} else if (!config.certPath.empty() || !config.keyPath.empty()) {
+		std::println("SSL configuration values for `certPath` or `keyPath` are not found");
+		throw std::exception();
+	}
 }
 
 void Server::Start() {
@@ -70,8 +80,16 @@ void Server::DoAccept() {
 			return;
 		}
 
-		std::shared_ptr<TcpConnection> connection{
-			TcpConnection::create(std::move(socket), *this, connections.size())};
+		std::shared_ptr<TcpConnection> connection;
+		if (sslCtx) {
+			connection = TcpConnection::create(std::move(socket), *this, connections.size(), *sslCtx);
+			if(!connection->handshake()){
+				connection->close();
+				DoAccept();
+			}
+		} else {
+			connection = TcpConnection::create(std::move(socket), *this, connections.size());
+		}
 		const auto id = connections.size();
 		connection->startReading();
 		connections.insert({id, std::move(connection)});
@@ -223,7 +241,7 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 		} catch (const std::exception &e) {
 			exceptionMsg = e.what();
 			std::println("Error serving {}: {}", request.header.path, e.what());
-			
+
 			sendError(HttpResponse::BadRequest(exceptionMsg));
 			co_return;
 		}
