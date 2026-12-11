@@ -7,27 +7,43 @@
 #include <print>
 
 #include "asio/awaitable.hpp"
-#include "asio/buffer.hpp"
 #include "asio/buffers_iterator.hpp"
 #include "asio/co_spawn.hpp"
 #include "asio/detached.hpp"
-#include "asio/io_context.hpp"
+#include "asio/ssl/context.hpp"
+#include "asio/ssl/stream_base.hpp"
+#include "asio/system_error.hpp"
 #include "asio/use_awaitable.hpp"
 #include "observer.hpp"
 
 namespace mrest {
 TcpConnection::TcpConnection(asio::ip::tcp::socket &&sock, Observer &observer, int id)
-	: socket{std::move(sock)}, observer{observer}, id{id} {}
-
+	: socket{std::in_place_type<RegularSocket>, std::move(sock)},
+	  observer{observer},
+	  id{id},
+	  ready{true} {}
+TcpConnection::TcpConnection(asio::ip::tcp::socket &&socket, Observer &observer, int id,
+							 asio::ssl::context &ctx)
+	: socket{std::in_place_type<SSLSocket>,
+			 asio::ssl::stream<asio::ip::tcp::socket>{std::move(socket), ctx}},
+	  observer{observer},
+	  id{id} {}
 std::shared_ptr<TcpConnection> TcpConnection::create(asio::ip::tcp::socket &&socket,
 													 Observer &observer, int id) {
 	return std::shared_ptr<TcpConnection>(new TcpConnection(std::move(socket), observer, id));
 }
+std::shared_ptr<TcpConnection> TcpConnection::create(asio::ip::tcp::socket &&socket,
+													 Observer &observer, int id,
+													 asio::ssl::context &ctx) {
+	return std::shared_ptr<TcpConnection>(new TcpConnection(std::move(socket), observer, id, ctx));
+}
 
 void TcpConnection::startReading() {
-	if (!isReading) {
-		co_spawn(*observer.context, doRead(), asio::detached);
-	}
+	if (isReading) return;
+
+	isReading = true;
+	auto self = shared_from_this();
+	co_spawn(*observer.context, [self]() { return self->doRead(); }, asio::detached);
 }
 void TcpConnection::send(const char *data, size_t size) {
 	std::lock_guard guard{writeMut};
@@ -40,18 +56,23 @@ void TcpConnection::send(const char *data, size_t size) {
 	}
 }
 void TcpConnection::close() {
-	try {
-		socket.cancel();
-		socket.close();
-	} catch (const std::exception &e) {
-		return;
-	}
+	std::visit(
+		[](auto &sock) {
+			asio::error_code ec;
+
+			sock.lowest_layer().cancel(ec);
+			sock.lowest_layer().close(ec);
+		},
+		socket);
 }
 
 asio::awaitable<void> TcpConnection::doRead() {
 	while (true) {
-		std::size_t bytesTransferred =
-			co_await socket.async_read_some(readBuf.prepare(1024), asio::use_awaitable);
+		std::size_t bytesTransferred = co_await std::visit(
+			[this](auto &sock) {
+				return sock.async_read_some(readBuf.prepare(1024), asio::use_awaitable);
+			},
+			socket);
 		readBuf.commit(bytesTransferred);
 
 		auto buffBegin = asio::buffers_begin(readBuf.data());
@@ -67,23 +88,40 @@ asio::awaitable<void> TcpConnection::doRead() {
 	}
 	co_return;
 }
+bool TcpConnection::handshake() {
+	if (auto *ssl = std::get_if<SSLSocket>(&socket)) {
+		try {
+			ssl->handshake(asio::ssl::stream_base::server);
+			ready = true;
+		} catch (asio::system_error &err) {
+			std::println("Socket error: {}", err.what());
+			return false;
+		}
+	}
+	return true;
+}
 void TcpConnection::doWrite() {
 	isWriting = true;
 
 	auto self{shared_from_this()};
-	socket.async_write_some(writeBuf.data(), [this, self](const auto &err, auto bytesSent) {
-		if (err) {
-			return close();
-		}
+	std::visit(
 
-		std::lock_guard guard{writeMut};
-		writeBuf.consume(bytesSent);
-		if (writeBuf.size() == 0) {
-			isWriting = false;
-			return;
-		}
+		[this, self](auto &sock) {
+			sock.async_write_some(writeBuf.data(), [this, self](const auto &err, auto bytesSent) {
+				if (err) {
+					return close();
+				}
 
-		doWrite();
-	});
+				std::lock_guard guard{writeMut};
+				writeBuf.consume(bytesSent);
+				if (writeBuf.size() == 0) {
+					isWriting = false;
+					return;
+				}
+
+				doWrite();
+			});
+		},
+		socket);
 }
 }  // namespace mrest

@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -freflection")
 set(glaze_ENABLE_REFLECTION26 ON)
 
+find_package(OpenSSL REQUIRED)
+
 include(FetchContent)
 FetchContent_Declare(
   glaze
