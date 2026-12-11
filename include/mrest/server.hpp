@@ -12,6 +12,7 @@
 #include "request.hpp"
 #include "request_interceptor.hpp"
 #include "tcp_connection.hpp"
+#include "util/reflection.hpp"
 
 namespace mrest {
 class Server : public Observer {
@@ -24,11 +25,13 @@ class Server : public Observer {
 		std::uint16_t port;
 		std::uint64_t sessionDuration{OneHourDuration};
 		std::string sessionCookieName = "sessionID";
+		std::string keyPath;
+		std::string certPath;
 	};
 
 	ControllerManager controllers;
 
-	Server(asio::io_context &io_context, std::string_view configPath);
+	Server(asio::io_context &io_context, std::string_view config);
 	~Server() { Stop(); }
 
 	void AddFilter(FilterChain::FilterMethod method) { filter.AddBack(method); }
@@ -43,6 +46,29 @@ class Server : public Observer {
 
 	asio::awaitable<void> OnReceived(int connectionId, const std::vector<char> &data) override;
 
+	template <typename T, util::StringLiteral Name>
+	T GetConfig() const {
+		struct ConfigWrapper;
+		consteval {
+			define_aggregate(^^ConfigWrapper,
+							 {
+								 data_member_spec(^^T, {
+														   .name = Name.text})});
+		}
+		
+		ConfigWrapper wrapper;
+
+		if (auto err = glz::read<glz::opts{.format = glz::TOML, .error_on_unknown_keys = false}>(
+				wrapper, configText);
+			err) {
+			std::println("Error reading toml: {}", glz::format_error(err, configText));
+			throw std::exception();
+		}
+
+		return wrapper.[:nonstatic_data_members_of(^^ConfigWrapper,
+												   std::meta::access_context::current())[0]:];
+	}
+
    private:
 	FilterChain filter;
 	Preprocessors preprocessors;
@@ -54,6 +80,7 @@ class Server : public Observer {
 	std::atomic_bool isClosing{false};
 
 	Config config;
+	std::string_view configText;
 
 	void DoAccept();
 

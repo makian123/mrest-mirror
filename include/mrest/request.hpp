@@ -152,6 +152,7 @@ struct HttpRequest {
 	std::string Stringify() const;
 
 	static HttpRequest BadRequest(std::string_view message = "");
+	static HttpRequest NotFound(std::string_view message = "");
 	static HttpRequest Ok(std::string_view message = "");
 
    private:

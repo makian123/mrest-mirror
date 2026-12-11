@@ -18,21 +18,15 @@
 #include "asio/ip/tcp.hpp"
 #include "controller_manager.hpp"
 #include "exceptions/bad_request.hpp"
+#include "exceptions/not_found.hpp"
 #include "request.hpp"
 #include "tcp_connection.hpp"
 #include "util/search.hpp"
 
 namespace mrest {
-Server::Server(asio::io_context &io_context, std::string_view configPath)
-	: acceptor(io_context), controllers(configPath) {
+Server::Server(asio::io_context &io_context, std::string_view configVal)
+	: acceptor(io_context), controllers(configVal), configText{configVal} {
 	this->context = &io_context;
-
-	if (!std::filesystem::exists(configPath)) {
-		std::println("File {} does not exist", configPath);
-		throw std::exception();
-	}
-	std::ifstream file{std::filesystem::path{configPath}};
-	std::string fileData{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
 
 	struct ServerConfWrapper {
 		Server::Config server;
@@ -40,9 +34,9 @@ Server::Server(asio::io_context &io_context, std::string_view configPath)
 	ServerConfWrapper wrapper;
 
 	if (auto err = glz::read<glz::opts{.format = glz::TOML, .error_on_unknown_keys = false}>(
-			wrapper, fileData);
+			wrapper, configVal);
 		err) {
-		std::println("Error reading toml: {}", glz::format_error(err, fileData));
+		std::println("Error reading toml: {}", glz::format_error(err, configVal));
 		throw std::exception();
 	}
 
@@ -122,6 +116,7 @@ std::optional<HttpSession *> Server::GetSessionByUUID(std::string_view sessionId
 asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<char> &data) {
 	TcpConnection &conn = *connections.at(connectionId).get();
 	std::string exceptionMsg;
+	int errorCode{200};
 	HttpSession *connSession{nullptr};
 	if (sessions.contains(connectionId)) {
 		connSession = &sessions.at(connectionId);
@@ -181,13 +176,26 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 
 		co_return;
 	}
+
+	auto sendError = [&](HttpResponse &&response) {
+		response.body.type = HttpResponse::BodyInfo::Type::PlainText;
+		if (appendSessionCookie) {
+			Cookie sessionCookie{std::string{config.sessionCookieName},
+								 std::string{request.session->GetId()}};
+			sessionCookie.path = "/";
+
+			response.header.cookies.AddCookie(std::move(sessionCookie));
+		}
+
+		Send(connectionId, response);
+	};
 	// Serve request
 	if (request.session && filter.Filter(request)) {
 		auto handler = controllers.GetPathHandler(request.header.method, request.header.path);
 
 		try {
 			if (!handler) {
-				throw exception::BadRequestException("No access");
+				throw exception::NotFoundException();
 			}
 
 			auto value = co_await (*handler)(request);
@@ -209,23 +217,18 @@ asio::awaitable<void> Server::OnReceived(int connectionId, const std::vector<cha
 			Send(connectionId, response);
 
 			co_return;
-		} catch (std::exception &e) {
+		} catch (const exception::NotFoundException &e) {
+			sendError(HttpResponse::NotFound(e.what()));
+			co_return;
+		} catch (const std::exception &e) {
 			exceptionMsg = e.what();
 			std::println("Error serving {}: {}", request.header.path, e.what());
+			
+			sendError(HttpResponse::BadRequest(exceptionMsg));
+			co_return;
 		}
 	}
 
-	auto response = HttpResponse::BadRequest(exceptionMsg);
-	response.body.type = HttpResponse::BodyInfo::Type::PlainText;
-	if (appendSessionCookie) {
-		Cookie sessionCookie{std::string{config.sessionCookieName},
-							 std::string{request.session->GetId()}};
-		sessionCookie.path = "/";
-
-		response.header.cookies.AddCookie(std::move(sessionCookie));
-	}
-
-	Send(connectionId, response);
 	co_return;
 }
 }  // namespace mrest

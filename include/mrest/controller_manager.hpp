@@ -33,7 +33,7 @@ class ControllerManager {
    public:
 	using RouteHandler = std::function<asio::awaitable<HttpResponse::BodyInfo>(HttpRequest &)>;
 
-	ControllerManager(std::string_view configPath) : configPath{configPath} {}
+	ControllerManager(std::string_view config) : config{config} {}
 
 	template <typename T, typename... Args>
 	// TODO: use reflection to extract all endpoint handlers
@@ -130,9 +130,6 @@ class ControllerManager {
 		}
 
 		// Deal with configs
-		std::ifstream configFile{configPath};
-		std::string configValue{std::istreambuf_iterator<char>(configFile),
-								std::istreambuf_iterator<char>{}};
 		template for (constexpr auto member : define_static_array(
 						  nonstatic_data_members_of(^^T, std::meta::access_context::current()))) {
 			if constexpr (HasAnnotation<Configuration>(member)) {
@@ -149,9 +146,9 @@ class ControllerManager {
 																  {.name = sectionName})});
 						}
 						TmpConfig tmpCfg;
-						auto ec = glz::read<glz::opts{.format = glz::TOML,
-													  .error_on_unknown_keys = false}>(tmpCfg,
-																					   configValue);
+						auto ec =
+							glz::read<glz::opts{.format = glz::TOML,
+												.error_on_unknown_keys = false}>(tmpCfg, config);
 
 						stored_ptr->[:member:] = tmpCfg.[:std::meta::nonstatic_data_members_of(
 															  ^^TmpConfig,
@@ -196,7 +193,7 @@ class ControllerManager {
 
 	std::vector<std::any> controllers;
 	std::vector<std::unordered_map<RouteMetadata, RouteHandler, HashPair>> routes;
-	std::string configPath;
+	std::string_view config;
 
 	bool MatchRoute(std::string_view pattern, std::string_view path) const;
 
@@ -229,9 +226,11 @@ class ControllerManager {
 							  make_index_array(std::make_index_sequence<sizeof...(Args)>{})) {
 					if constexpr (BodyIdx == idx) {
 						auto body = glz::read_json<std::remove_cvref_t<Args...[idx]>>(
-										std::get<std::string>(request.body.value))
-										.value();
-						set.template operator()<idx>(body);
+							std::get<std::string>(request.body.value));
+						if (!body.has_value()) {
+							throw exception::BadRequestException("Malformed body");
+						}
+						set.template operator()<idx>(body.value());
 						continue;
 					} else if constexpr (CookieIdx == idx) {
 						set.template operator()<idx>(request.header.cookies);
@@ -319,7 +318,7 @@ class ControllerManager {
 					co_return HttpResponse::BodyInfo{HttpResponse::BodyInfo::Type::PlainText,
 													 std::to_string(retVal)};
 				} else if constexpr (std::is_same_v<RetType, Resource>) {
-					//TODO: use resource type instead of hardcoding bytes
+					// TODO: use resource type instead of hardcoding bytes
 					co_return HttpResponse::BodyInfo{HttpResponse::BodyInfo::Type::Bytes, retVal};
 				} else {
 					co_return HttpResponse::BodyInfo{HttpResponse::BodyInfo::Type::JSON,

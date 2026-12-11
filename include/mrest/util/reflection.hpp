@@ -11,7 +11,11 @@ struct StringLiteral {
 	const char *text;
 
 	consteval StringLiteral() : text{nullptr} {}
-	consteval explicit StringLiteral(std::string_view inText)
+	consteval StringLiteral(std::string_view inText)
+		: text(std::define_static_string(inText)) {}
+
+	template<std::size_t N>
+	consteval StringLiteral(const char (&inText)[N])
 		: text(std::define_static_string(inText)) {}
 };
 
